@@ -25,6 +25,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Double-clicking Backstage.app in Finder (or running `open` on it) reaches the
+    /// copy already sitting in the menu bar. An accessory app with no windows would
+    /// otherwise do nothing visible, so this reveals what is hidden instead.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        Diagnostics.log("reopened from the app icon -> showing hidden icons")
+        statusBarController?.showIcons()
+        return false
+    }
+
     private static var anotherInstanceIsRunning: Bool {
         guard let bundleID = Bundle.main.bundleIdentifier else { return false }
         let current = ProcessInfo.processInfo.processIdentifier

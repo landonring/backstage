@@ -1,0 +1,9 @@
+# Build output
+.build/
+build/
+
+# macOS
+.DS_Store
+
+# Freebuff workspace marker
+.freebuff/

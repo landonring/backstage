@@ -19,6 +19,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Diagnostics.log("launching Backstage \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") pid \(ProcessInfo.processInfo.processIdentifier)")
         statusBarController = StatusBarController()
 
+        // Diagnostic hook: `defaults write com.landonring.backstage debugCollapse -bool true`
+        // makes the app collapse itself a few seconds after launch, so the hidden state
+        // can be exercised without clicking the eye.
+        if UserDefaults.standard.bool(forKey: "debugCollapse") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                Diagnostics.log("debug: auto-collapsing for diagnostics")
+                self?.statusBarController?.toggle()
+            }
+        }
+
         if !UserDefaults.standard.bool(forKey: "hasSeenIntro") {
             UserDefaults.standard.set(true, forKey: "hasSeenIntro")
             showHelp()

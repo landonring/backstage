@@ -1,20 +1,23 @@
 import Cocoa
 import Combine
 
-/// One status item: an eye.
+/// Two status items: a divider and an eye.
 ///
-/// Clicking the eye stretches that same item across the status area, which shoves
-/// every item to its left off the bar. Clicking again brings them back.
+///   … your hidden icons …  │  👁
 ///
-/// Two details make the control survive its own collapse:
+/// The divider is the boundary and the thing that stretches; the eye is the control
+/// and is **never** stretched.
 ///
-/// 1. A status item grows *leftward* — its right edge never moves — so the glyph
-///    is drawn against that edge (`StatusItemArtwork`).
-/// 2. macOS clamps a requested length (5,120 becomes 5,000 here), and the artwork
-///    is drawn from the image's leading edge. Artwork sized to the *requested*
-///    length therefore has its glyph clipped off the end of the button, which is
-///    how the eye vanished. The artwork is rebuilt from the button's actual width
-///    once layout settles.
+/// That separation is the whole point. Inflating the eye's own item to 5,000pt made
+/// macOS record the inflated geometry as the item's preferred position, which parked
+/// the eye off the left edge of the screen — invisible even after expanding, with no
+/// way to click it back. A status item that only ever has its natural size keeps a
+/// natural on-screen position, and the stretched divider's own position never matters
+/// because it is 9pt wide and unreachable while the bar is hidden.
+///
+/// On top of that, a health check runs once a second in both states: if the eye's
+/// window stops being on screen it is recreated (fresh position), and if it ends up
+/// left of the divider the bar expands itself rather than hiding the control.
 final class StatusBarController: NSObject, ObservableObject {
 
     private enum DefaultsKey {
@@ -24,16 +27,14 @@ final class StatusBarController: NSObject, ObservableObject {
 
     /// macOS rejects a status item longer than 10,000pt.
     private static let maxLength: CGFloat = 10_000
-    /// Divider line, gap and eye — matches the expanded artwork exactly, so the
-    /// drawn line sits where the boundary really is.
-    private static var expandedLength: CGFloat { StatusItemArtwork.expandedWidth }
 
-    // Internal rather than private so the test harness can inspect the item.
-    let toggleItem: NSStatusItem
+    // Internal so the test harness can inspect both items.
+    private(set) var dividerItem: NSStatusItem
+    private(set) var eyeItem: NSStatusItem
+
     private var autoHideTimer: Timer?
-    private var artworkGeneration = 0
-    private var watchdogTimer: Timer?
-    private var offScreenTicks = 0
+    private var healthTimer: Timer?
+    private var calibrationAttempts = 0
 
     @Published private(set) var isCollapsed: Bool = false
 
@@ -55,14 +56,24 @@ final class StatusBarController: NSObject, ObservableObject {
     }
 
     override init() {
-        toggleItem = NSStatusBar.system.statusItem(withLength: Self.expandedLength)
+        // The system inserts a new status item to the LEFT of the ones already there, so
+        // the eye is created first and the divider second. That puts the divider on the
+        // eye's left: stretching it pushes the hidden icons off the bar and leaves the
+        // eye where it is. Creating them the other way round parked the divider to the
+        // eye's right, where collapsing would have pushed the eye off instead.
+        eyeItem = NSStatusBar.system.statusItem(withLength: StatusItemArtwork.eyeWidth)
+        dividerItem = NSStatusBar.system.statusItem(withLength: StatusItemArtwork.dividerWidth)
         autoHideEnabled = UserDefaults.standard.bool(forKey: DefaultsKey.autoHide)
 
         super.init()
 
-        // Remember where the eye was dragged: the eye *is* the cut, so its saved
-        // position is what decides which icons hide.
-        toggleItem.autosaveName = "BackstageToggle"
+        dividerItem.autosaveName = "BackstageDivider"
+        dividerItem.button?.image = StatusItemArtwork.dividerImage()
+        dividerItem.button?.target = self
+        dividerItem.button?.action = #selector(controlClicked(_:))
+        dividerItem.button?.toolTip = "⌘-drag this line to choose which icons hide"
+
+        configureEyeItem()
 
         NotificationCenter.default.addObserver(
             self,
@@ -71,162 +82,228 @@ final class StatusBarController: NSObject, ObservableObject {
             object: nil
         )
 
-        if let button = toggleItem.button {
-            button.target = self
-            button.action = #selector(toggleButtonClicked(_:))
-            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.imageScaling = .scaleNone
-        }
-
-        // Always start expanded. The collapsed state is deliberately not persisted:
-        // relaunching is the user's guaranteed way back to a visible control.
+        startHealthCheck()
         applyState()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            self?.calibrateLayout()
+        }
+    }
+
+
+    private func configureEyeItem() {
+        eyeItem.autosaveName = "BackstageEye"
+        eyeItem.button?.target = self
+        eyeItem.button?.action = #selector(controlClicked(_:))
+        eyeItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        eyeItem.button?.imageScaling = .scaleNone
     }
 
     // MARK: - Public controls
 
     func toggle() {
-        isCollapsed.toggle()
-        applyState()
-
         if isCollapsed {
-            cancelAutoHideTimer()
+            expand()
         } else {
-            scheduleAutoHide()
+            collapse()
         }
     }
 
     func showIcons() {
-        if isCollapsed { toggle() }
+        if isCollapsed { expand() }
     }
 
     func hideIcons() {
-        if !isCollapsed { toggle() }
+        if !isCollapsed { collapse() }
     }
 
-    // MARK: - State
+    // MARK: - Collapsing
 
-    private func applyState() {
-        artworkGeneration += 1
-        let generation = artworkGeneration
-        let symbolName = isCollapsed ? "eye.slash" : "eye"
-        let description = isCollapsed ? "Show hidden menu bar icons" : "Hide menu bar icons"
-
-        if isCollapsed {
-            toggleItem.length = Self.collapsedLength
-            // The button has not been re-laid-out yet, so draw with the requested
-            // width for now and correct it once the clamp is known.
-            toggleItem.button?.image = StatusItemArtwork.collapsedImage(
-                symbolName: symbolName,
-                width: Self.collapsedLength
-            )
-            resyncCollapsedArtwork(generation: generation, symbolName: symbolName)
-        } else {
-            toggleItem.length = Self.expandedLength
-            toggleItem.button?.image = StatusItemArtwork.expandedImage(symbolName)
-        }
-
-        toggleItem.button?.setAccessibilityLabel(description)
-        toggleItem.button?.toolTip = "\(description) — ⌘-drag the eye to the right of the icons you want hidden"
-
-        // Standing guard: the eye is the only way back, so while the bar is hidden
-        // something has to keep proving that it is really on screen.
-        if isCollapsed {
-            startWatchdog()
-        } else {
-            stopWatchdog()
-        }
-    }
-
-    // MARK: - Watchdog
-
-    private func startWatchdog() {
-        guard watchdogTimer == nil else { return }
-        offScreenTicks = 0
-        watchdogTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            self?.watchdogTick()
-        }
-    }
-
-    private func stopWatchdog() {
-        watchdogTimer?.invalidate()
-        watchdogTimer = nil
-        offScreenTicks = 0
-    }
-
-    /// Two ways the control can go missing, both repaired without the user having
-    /// to relaunch:
-    ///
-    /// 1. The button's width changes after the artwork was built (a reflow, a
-    ///    display change), the artwork no longer matches it and the glyph is
-    ///    clipped off the end — rebuild it.
-    /// 2. The eye's right edge stops being on screen — expand and give everything
-    ///    back, because a hidden bar with a hidden control is useless.
-    private func watchdogTick() {
-        guard isCollapsed, let button = toggleItem.button else {
-            offScreenTicks = 0
+    private func collapse() {
+        guard hasSafeLayout else {
+            Diagnostics.log("collapse refused: eye is not to the right of the divider (\(describeState()))")
+            warnAboutLayout()
             return
         }
 
-        if let image = button.image, abs(image.size.width - button.bounds.width) > 1 {
-            artworkGeneration += 1
-            let generation = artworkGeneration
-            Diagnostics.log("watchdog: artwork \(Int(image.size.width))pt vs button \(Int(button.bounds.width))pt — rebuilding")
-            resyncCollapsedArtwork(generation: generation, symbolName: "eye.slash")
-        }
+        isCollapsed = true
+        dividerItem.length = Self.collapsedLength
+        dividerItem.button?.image = StatusItemArtwork.dividerImage(visible: false)
+        Diagnostics.log("collapse: \(describeState())")
 
-        guard let frame = button.window?.frame,
-              let widest = NSScreen.screens.max(by: { $0.frame.width < $1.frame.width }) else { return }
+        applyEyeState()
+        scheduleAutoHide()
 
-        let rightEdgeOnScreen = frame.maxX > widest.frame.minX + 1 && frame.maxX <= widest.frame.maxX + 2
-        offScreenTicks = rightEdgeOnScreen ? 0 : offScreenTicks + 1
-
-        if offScreenTicks >= 2 {
-            Diagnostics.log("watchdog: eye right edge \(Int(frame.maxX)) is off screen — expanding to recover")
-            offScreenTicks = 0
-            toggle()
+        // The frame read straight after setting the length is a transient: the system
+        // reflows a moment later. Record where things actually settled.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, self.isCollapsed else { return }
+            let eyeFrame = self.eyeItem.button?.window?.frame
+            let onScreen = eyeFrame.map(Self.isOnScreen) ?? false
+            Diagnostics.log("settled: \(self.describeState()) eyeOnScreen=\(onScreen)")
         }
     }
 
-    /// Rebuilds the collapsed artwork from the width the button actually got, which
-    /// is the only width whose right edge the glyph may be drawn against.
-    private func resyncCollapsedArtwork(generation: Int, symbolName: String) {
-        let sync = { [weak self] in
-            guard let self,
-                  self.artworkGeneration == generation,
-                  self.isCollapsed,
-                  let button = self.toggleItem.button else { return }
+    private func expand() {
+        isCollapsed = false
+        dividerItem.length = StatusItemArtwork.dividerWidth
+        dividerItem.button?.image = StatusItemArtwork.dividerImage()
+        Diagnostics.log("expand: \(describeState())")
 
-            button.layoutSubtreeIfNeeded()
-            let actualWidth = button.bounds.width
-            guard actualWidth > StatusItemArtwork.glyphSide else { return }
-            button.image = StatusItemArtwork.collapsedImage(
-                symbolName: symbolName,
-                width: actualWidth
-            )
+        applyEyeState()
+        cancelAutoHideTimer()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self, !self.isCollapsed else { return }
+            let eyeFrame = self.eyeItem.button?.window?.frame
+            let onScreen = eyeFrame.map(Self.isOnScreen) ?? false
+            Diagnostics.log("settled expand: \(self.describeState()) eyeOnScreen=\(onScreen) safe=\(self.hasSafeLayout)")
         }
-
-        // One runloop turn usually settles the clamp; the second pass covers a
-        // slower reflow (display hot-plug, a busy main thread).
-        DispatchQueue.main.async(execute: sync)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: sync)
     }
 
-    /// The menu bar repeats on every attached display, so the stretched item has to
-    /// be wider than the widest screen for everything to leave the visible bar.
+    private func applyState() {
+        dividerItem.button?.image = StatusItemArtwork.dividerImage(visible: !isCollapsed)
+        dividerItem.length = isCollapsed ? Self.collapsedLength : StatusItemArtwork.dividerWidth
+        applyEyeState()
+    }
+
+    private func applyEyeState() {
+        let symbolName = isCollapsed ? "eye.slash" : "eye"
+        let description = isCollapsed ? "Show hidden menu bar icons" : "Hide menu bar icons"
+        eyeItem.button?.image = StatusItemArtwork.eyeImage(symbolName)
+        eyeItem.button?.setAccessibilityLabel(description)
+        eyeItem.button?.toolTip = "\(description) — right-click for options"
+    }
+
     private static var collapsedLength: CGFloat {
         let widest = NSScreen.screens.map(\.frame.width).max() ?? 1728
         return max(500, min(widest * 2, maxLength))
     }
 
-    /// Displays come and go while the app runs; a laptop plugged into a wider monitor
-    /// would otherwise reveal icons that were hidden on the built-in screen.
+    /// A status item has no API for "move yourself here", and the preferred-position
+    /// value the system stores is measured in a way that is not documented — seeding it
+    /// put the divider on the wrong side of the eye in testing. So measure the real
+    /// windows on a fresh launch and, if the order is wrong, swap the two seeded values
+    /// and rebuild. Up to two attempts; the outcome is logged either way.
+    private func calibrateLayout() {
+        guard calibrationAttempts < 2,
+              let divider = dividerItem.button?.window?.frame,
+              let eye = eyeItem.button?.window?.frame else { return }
+
+        let ordered = divider.maxX <= eye.minX + 1
+        Diagnostics.log("layout attempt \(calibrationAttempts): divider \(Int(divider.minX))-\(Int(divider.maxX)), eye \(Int(eye.minX))-\(Int(eye.maxX)), ordered=\(ordered)")
+
+        if ordered {
+            calibrationAttempts = 2
+            return
+        }
+
+        calibrationAttempts += 1
+        Diagnostics.log("layout: rebuilding both items in the corrected order")
+        rebuildBothItems()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            self?.calibrateLayout()
+        }
+    }
+
+    /// Recreates both items in creation order (eye first, divider second), which is what
+    /// decides their left-to-right placement.
+    private func rebuildBothItems() {
+        NSStatusBar.system.removeStatusItem(dividerItem)
+        NSStatusBar.system.removeStatusItem(eyeItem)
+
+        eyeItem = NSStatusBar.system.statusItem(withLength: StatusItemArtwork.eyeWidth)
+        configureEyeItem()
+        applyEyeState()
+
+        dividerItem = NSStatusBar.system.statusItem(withLength: StatusItemArtwork.dividerWidth)
+        dividerItem.autosaveName = "BackstageDivider"
+        dividerItem.button?.image = StatusItemArtwork.dividerImage(visible: !isCollapsed)
+        dividerItem.button?.target = self
+        dividerItem.button?.action = #selector(controlClicked(_:))
+        dividerItem.button?.toolTip = "⌘-drag this line to choose which icons hide"
+    }
+
+    /// The eye has to be to the right of the divider, otherwise stretching the divider
+    /// would shove the control off the bar.
+    private var hasSafeLayout: Bool {
+        guard let eye = eyeItem.button?.window?.frame,
+              let divider = dividerItem.button?.window?.frame else { return false }
+        return eye.maxX > divider.maxX + 1 && Self.isOnScreen(eye)
+    }
+
+    static func isOnScreen(_ frame: NSRect) -> Bool {
+        guard frame.width > 1, frame.height > 1 else { return false }
+        let marker = NSPoint(x: frame.maxX - 1, y: frame.midY)
+        return NSScreen.screens.contains { $0.frame.contains(marker) }
+    }
+
     @objc private func screenParametersChanged() {
-        guard isCollapsed else { return }
-        artworkGeneration += 1
-        let generation = artworkGeneration
-        toggleItem.length = Self.collapsedLength
-        resyncCollapsedArtwork(generation: generation, symbolName: "eye.slash")
+        if isCollapsed {
+            dividerItem.length = Self.collapsedLength
+        }
+    }
+
+    // MARK: - Health check
+
+    private func startHealthCheck() {
+        guard healthTimer == nil else { return }
+        healthTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.healthTick()
+        }
+    }
+
+    private func healthTick() {
+        guard let frame = eyeItem.button?.window?.frame else {
+            Diagnostics.log("health: eye item has no window — recreating it")
+            rebuildEyeItem()
+            return
+        }
+
+        if !Self.isOnScreen(frame) {
+            Diagnostics.log("health: eye is off screen (\(describeState())) — recreating the item")
+            rebuildEyeItem()
+            return
+        }
+
+        if isCollapsed, let divider = dividerItem.button?.window?.frame, frame.maxX <= divider.maxX {
+            Diagnostics.log("health: eye ended up left of the divider (\(describeState())) — expanding")
+            expand()
+        }
+    }
+
+    /// Drops the item and makes a new one. Deliberately without an autosave name, so the
+    /// system gives it a default on-screen position instead of restoring a broken one.
+    private func rebuildEyeItem() {
+        NSStatusBar.system.removeStatusItem(eyeItem)
+        eyeItem = NSStatusBar.system.statusItem(withLength: StatusItemArtwork.eyeWidth)
+        eyeItem.button?.target = self
+        eyeItem.button?.action = #selector(controlClicked(_:))
+        eyeItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        eyeItem.button?.imageScaling = .scaleNone
+        applyEyeState()
+        Diagnostics.log("health: recreated the eye item")
+    }
+
+    private func describeState() -> String {
+        let eye = eyeItem.button?.window?.frame
+        let divider = dividerItem.button?.window?.frame
+        func text(_ frame: NSRect?) -> String {
+            guard let frame else { return "none" }
+            return "x:\(Int(frame.minX))-\(Int(frame.maxX))"
+        }
+        return "eye \(text(eye)) divider \(text(divider))"
+    }
+
+    private func warnAboutLayout() {
+        NSSound.beep()
+        let alert = NSAlert()
+        alert.messageText = "The eye is to the left of the divider"
+        alert.informativeText = "Backstage hides whatever is to the left of the divider, so it will not hide anything while the eye sits on that side. Hold ⌘ and drag the eye to the right of the divider."
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     // MARK: - Auto-hide
@@ -247,7 +324,7 @@ final class StatusBarController: NSObject, ObservableObject {
 
     // MARK: - Click handling
 
-    @objc private func toggleButtonClicked(_ sender: NSStatusBarButton) {
+    @objc private func controlClicked(_ sender: NSStatusBarButton) {
         let event = NSApp.currentEvent
         let isSecondaryClick = event?.type == .rightMouseUp
             || (event?.modifierFlags.contains(.control) ?? false)
@@ -275,10 +352,9 @@ final class StatusBarController: NSObject, ObservableObject {
         menu.addItem(.separator())
         menu.addItem(makeItem("Quit Backstage", action: #selector(menuQuit), key: "q"))
 
-        // Show the menu under the icon, then detach it so left-click keeps toggling.
-        toggleItem.menu = menu
-        toggleItem.button?.performClick(nil)
-        toggleItem.menu = nil
+        eyeItem.menu = menu
+        eyeItem.button?.performClick(nil)
+        eyeItem.menu = nil
     }
 
     private func makeItem(_ title: String, action: Selector, key: String = "") -> NSMenuItem {
@@ -287,19 +363,13 @@ final class StatusBarController: NSObject, ObservableObject {
         return item
     }
 
-    @objc private func menuToggle() {
-        toggle()
-    }
+    @objc private func menuToggle() { toggle() }
 
-    @objc private func menuToggleAutoHide() {
-        autoHideEnabled.toggle()
-    }
+    @objc private func menuToggleAutoHide() { autoHideEnabled.toggle() }
 
     @objc private func menuShowHelp() {
         (NSApp.delegate as? AppDelegate)?.showHelp()
     }
 
-    @objc private func menuQuit() {
-        NSApp.terminate(nil)
-    }
+    @objc private func menuQuit() { NSApp.terminate(nil) }
 }

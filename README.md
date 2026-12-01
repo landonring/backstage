@@ -38,27 +38,29 @@ macOS has no API to hide another app's menu bar item, so this uses the geometry 
 … your chosen icons …  │ 👁
 ```
 
-The thin line is drawn inside that same item, just left of the eye, so it always marks where the hidden section begins: dragging moves the pair together, and a stretched item cannot push a marker that lives inside it off the bar.
+That is two status items, not one: a thin **divider** and the **eye**. Only the divider stretches. It grows to twice the width of your widest display (bounded at macOS's 10,000pt status-item limit), which pushes every item to its left out of the visible bar; expanding shrink-wraps it back. The length is recomputed when displays change, so plugging into a wider monitor doesn't leak hidden icons back into view.
 
-Collapsing stretches the eye's own status item to twice the width of your widest display (bounded at macOS's 10,000pt status-item limit), which pushes every item to its left out of the visible bar. Expanding shrink-wraps it back. The length is recomputed when displays change, so plugging into a wider monitor doesn't leak hidden icons back into view.
+The eye is a separate item that is only ever its natural 24pt wide, so it is never resized, never reflowed, and never carries the inflated geometry. Collapsing hides everything left of the divider and leaves the eye exactly where it was — the control cannot hide itself, because it is not the thing being stretched.
 
-A status item grows leftward — its right edge never moves — and the eye's glyph is drawn against that edge (`StatusItemArtwork`). That is why the control can't hide itself: wherever you drag the eye, collapsing leaves it in exactly the same place.
+Which of the two ends up where is decided by creation order, not by coordinates: **the system inserts a new status item to the left of the ones already there.** The eye is therefore created first and the divider second, which puts the divider on the eye's left. (Creating them the other way round parked the divider to the eye's right, so collapsing would have pushed the eye off the bar instead.) Status items have no "move to x" API, so on launch the app measures both windows and rebuilds them in order if the layout came out wrong.
 
-One subtlety worth knowing if you read the code: macOS clamps the requested length (5,120 becomes 5,000 on a 2,560pt display), and artwork is drawn from its leading edge. Artwork sized to the *requested* length therefore has its glyph clipped off the end of the button — which is exactly how the eye could vanish. The collapsed artwork is rebuilt from the button's actual width once layout settles.
+Two further details that took measurement to find. A status item grows leftward — its right edge never moves — but the frame read immediately after setting the length is transient; the system reflows about a second later, so the geometry is re-checked once things settle. And items carry an autosave name: an inflated item saved its 5,000pt geometry as its own preferred position and stayed parked off the left edge of the screen even after expanding. The eye is deliberately rebuilt *without* a saved position if its window ever leaves the screen.
 
 ## Good to know
 
 - Newly launched apps insert their icon in the far-left slot, which is inside the hidden section — new icons start hidden. ⌘-drag the eye to reposition where the hidden zone begins.
 - Apple's own items (Control Center, clock) can't be moved or hidden by any app.
-- If an icon doesn't disappear when you collapse, the eye is sitting to its left; ⌘-drag the eye rightward past that icon.
-- The eye's position is remembered via `autosaveName`, so it stays where you put it. The collapsed state is deliberately *not* remembered: Backstage always launches expanded, so a visible control is always one relaunch away.
+- The divider marks where the hidden section begins. To hide a different set of icons, ⌘-drag the eye (the divider follows it) until the line sits where you want the cut.
+- If the divider ends up to the right of the eye, Backstage refuses to collapse and says so, rather than pushing its own control off the bar. ⌘-drag the eye back to the left of the line.
+- The collapsed state is deliberately *not* remembered: Backstage always launches expanded, so a visible control is always one relaunch away. A once-a-second health check also recreates the eye item if its window ever leaves the screen.
+- Diagnostics go to `~/Library/Logs/Backstage.log` (item geometry on launch, on each collapse/expand, and on any repair) if you ever need to see what the bar is doing.
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
-| `Sources/Backstage/StatusBarController.swift` | The status item and the hide/show geometry |
-| `Sources/Backstage/StatusItemArtwork.swift` | Pins the glyph to the item's right edge so the eye can't hide itself |
+| `Sources/Backstage/StatusBarController.swift` | The divider and eye status items, the hide/show geometry, and the health check |
+| `Sources/Backstage/StatusItemArtwork.swift` | Draws the divider line and the eye glyph at their natural sizes |
 | `Sources/Backstage/AppDelegate.swift` | App lifecycle and the instructions window |
 | `Sources/Backstage/HelpView.swift` | The SwiftUI instructions/settings window |
 | `Sources/Backstage/main.swift` | Accessory-mode entry point (no Dock icon) |

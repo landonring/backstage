@@ -1,3 +1,5 @@
+<img src="Resources/icon-1024.png" width="128" alt="Backstage icon">
+
 # Backstage
 
 **Your menu bar icons, waiting backstage.**
@@ -55,5 +57,13 @@ Collapsing stretches the divider to twice the width of your widest display (boun
 | `Sources/Backstage/main.swift` | Accessory-mode entry point (no Dock icon) |
 | `Resources/Info.plist` | Bundle metadata (`LSUIElement` = true) |
 | `build.sh` | Release build + `.app` assembly |
+| `Resources/AppIcon.icns` | App icon, wired up via `CFBundleIconFile` |
+| `Resources/icon-1024.png` | Icon artwork used by this README |
+| `Tools/make-icon.sh` | Rebuilds the icon from a square source image |
+| `Tools/Squircle.swift` | Masks artwork into the macOS squircle icon grid |
 
 Rebuild after changes with `./build.sh`.
+
+Regenerate the icon with `Tools/make-icon.sh <path-to-square-image>`: it masks the
+artwork into Apple's icon grid and writes both the `.icns` and the 1024px PNG.
+Only the toolchain the app already needs is required.

@@ -6,16 +6,18 @@ import Combine
 /// Clicking the eye stretches that same item across the status area, which shoves
 /// every item to its left off the bar. Clicking again brings them back.
 ///
-/// The eye's glyph is pinned to the item's right edge (`StatusItemArtwork`), and
-/// a status item grows *leftward* — its right edge never moves. So collapsing can
-/// never push the control off the screen, no matter where the user drags it. An
-/// earlier two-item design (a divider that stretched, plus a separate eye) could
-/// be broken by ⌘-dragging the eye to the left of the divider, which hid the only
-/// control with no way back.
+/// Two details make the control survive its own collapse:
+///
+/// 1. A status item grows *leftward* — its right edge never moves — so the glyph
+///    is drawn against that edge (`StatusItemArtwork`).
+/// 2. macOS clamps a requested length (5,120 becomes 5,000 here), and the artwork
+///    is drawn from the image's leading edge. Artwork sized to the *requested*
+///    length therefore has its glyph clipped off the end of the button, which is
+///    how the eye vanished. The artwork is rebuilt from the button's actual width
+///    once layout settles.
 final class StatusBarController: NSObject, ObservableObject {
 
     private enum DefaultsKey {
-        static let isCollapsed = "isCollapsed"
         static let autoHide = "autoHideEnabled"
         static let autoHideDelay = "autoHideDelay"
     }
@@ -24,10 +26,12 @@ final class StatusBarController: NSObject, ObservableObject {
     private static let maxLength: CGFloat = 10_000
     private static let expandedLength: CGFloat = NSStatusItem.squareLength
 
-    private let toggleItem: NSStatusItem
+    // Internal rather than private so the test harness can inspect the item.
+    let toggleItem: NSStatusItem
     private var autoHideTimer: Timer?
+    private var artworkGeneration = 0
 
-    @Published private(set) var isCollapsed: Bool
+    @Published private(set) var isCollapsed: Bool = false
 
     @Published var autoHideEnabled: Bool {
         didSet {
@@ -49,7 +53,6 @@ final class StatusBarController: NSObject, ObservableObject {
     override init() {
         toggleItem = NSStatusBar.system.statusItem(withLength: Self.expandedLength)
         autoHideEnabled = UserDefaults.standard.bool(forKey: DefaultsKey.autoHide)
-        isCollapsed = UserDefaults.standard.object(forKey: DefaultsKey.isCollapsed) as? Bool ?? true
 
         super.init()
 
@@ -71,6 +74,8 @@ final class StatusBarController: NSObject, ObservableObject {
             button.imageScaling = .scaleNone
         }
 
+        // Always start expanded. The collapsed state is deliberately not persisted:
+        // relaunching is the user's guaranteed way back to a visible control.
         applyState()
     }
 
@@ -98,21 +103,51 @@ final class StatusBarController: NSObject, ObservableObject {
     // MARK: - State
 
     private func applyState() {
+        artworkGeneration += 1
+        let generation = artworkGeneration
         let symbolName = isCollapsed ? "eye.slash" : "eye"
         let description = isCollapsed ? "Show hidden menu bar icons" : "Hide menu bar icons"
 
         if isCollapsed {
-            let width = Self.collapsedLength
-            toggleItem.length = width
-            toggleItem.button?.image = StatusItemArtwork.collapsedImage(symbolName: symbolName, width: width)
+            toggleItem.length = Self.collapsedLength
+            // The button has not been re-laid-out yet, so draw with the requested
+            // width for now and correct it once the clamp is known.
+            toggleItem.button?.image = StatusItemArtwork.collapsedImage(
+                symbolName: symbolName,
+                width: Self.collapsedLength
+            )
+            resyncCollapsedArtwork(generation: generation, symbolName: symbolName)
         } else {
             toggleItem.length = Self.expandedLength
             toggleItem.button?.image = StatusItemArtwork.symbolImage(symbolName)
         }
 
         toggleItem.button?.setAccessibilityLabel(description)
-        toggleItem.button?.toolTip = "\(description) — ⌘-drag the eye to move the cut, right-click for options"
-        UserDefaults.standard.set(isCollapsed, forKey: DefaultsKey.isCollapsed)
+        toggleItem.button?.toolTip = "\(description) — ⌘-drag the eye to the right of the icons you want hidden"
+    }
+
+    /// Rebuilds the collapsed artwork from the width the button actually got, which
+    /// is the only width whose right edge the glyph may be drawn against.
+    private func resyncCollapsedArtwork(generation: Int, symbolName: String) {
+        let sync = { [weak self] in
+            guard let self,
+                  self.artworkGeneration == generation,
+                  self.isCollapsed,
+                  let button = self.toggleItem.button else { return }
+
+            button.layoutSubtreeIfNeeded()
+            let actualWidth = button.bounds.width
+            guard actualWidth > StatusItemArtwork.glyphSide else { return }
+            button.image = StatusItemArtwork.collapsedImage(
+                symbolName: symbolName,
+                width: actualWidth
+            )
+        }
+
+        // One runloop turn usually settles the clamp; the second pass covers a
+        // slower reflow (display hot-plug, a busy main thread).
+        DispatchQueue.main.async(execute: sync)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: sync)
     }
 
     /// The menu bar repeats on every attached display, so the stretched item has to
@@ -125,14 +160,11 @@ final class StatusBarController: NSObject, ObservableObject {
     /// Displays come and go while the app runs; a laptop plugged into a wider monitor
     /// would otherwise reveal icons that were hidden on the built-in screen.
     @objc private func screenParametersChanged() {
-        if isCollapsed {
-            let width = Self.collapsedLength
-            toggleItem.length = width
-            toggleItem.button?.image = StatusItemArtwork.collapsedImage(
-                symbolName: "eye.slash",
-                width: width
-            )
-        }
+        guard isCollapsed else { return }
+        artworkGeneration += 1
+        let generation = artworkGeneration
+        toggleItem.length = Self.collapsedLength
+        resyncCollapsedArtwork(generation: generation, symbolName: "eye.slash")
     }
 
     // MARK: - Auto-hide

@@ -42,12 +42,14 @@ Collapsing stretches the eye's own status item to twice the width of your widest
 
 A status item grows leftward — its right edge never moves — and the eye's glyph is drawn against that edge (`StatusItemArtwork`). That is why the control can't hide itself: wherever you drag the eye, collapsing leaves it in exactly the same place.
 
+One subtlety worth knowing if you read the code: macOS clamps the requested length (5,120 becomes 5,000 on a 2,560pt display), and artwork is drawn from its leading edge. Artwork sized to the *requested* length therefore has its glyph clipped off the end of the button — which is exactly how the eye could vanish. The collapsed artwork is rebuilt from the button's actual width once layout settles.
+
 ## Good to know
 
 - Newly launched apps insert their icon in the far-left slot, which is inside the hidden section — new icons start hidden. ⌘-drag the eye to reposition where the hidden zone begins.
 - Apple's own items (Control Center, clock) can't be moved or hidden by any app.
 - If an icon doesn't disappear when you collapse, the eye is sitting to its left; ⌘-drag the eye rightward past that icon.
-- The app stores its state in `UserDefaults` and the divider's position via `autosaveName`, so it survives relaunches.
+- The eye's position is remembered via `autosaveName`, so it stays where you put it. The collapsed state is deliberately *not* remembered: Backstage always launches expanded, so a visible control is always one relaunch away.
 
 ## Layout
 

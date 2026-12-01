@@ -24,7 +24,9 @@ final class StatusBarController: NSObject, ObservableObject {
 
     /// macOS rejects a status item longer than 10,000pt.
     private static let maxLength: CGFloat = 10_000
-    private static let expandedLength: CGFloat = NSStatusItem.squareLength
+    /// Divider line, gap and eye — matches the expanded artwork exactly, so the
+    /// drawn line sits where the boundary really is.
+    private static var expandedLength: CGFloat { StatusItemArtwork.expandedWidth }
 
     // Internal rather than private so the test harness can inspect the item.
     let toggleItem: NSStatusItem
@@ -121,7 +123,7 @@ final class StatusBarController: NSObject, ObservableObject {
             resyncCollapsedArtwork(generation: generation, symbolName: symbolName)
         } else {
             toggleItem.length = Self.expandedLength
-            toggleItem.button?.image = StatusItemArtwork.symbolImage(symbolName)
+            toggleItem.button?.image = StatusItemArtwork.expandedImage(symbolName)
         }
 
         toggleItem.button?.setAccessibilityLabel(description)

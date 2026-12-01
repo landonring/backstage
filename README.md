@@ -35,8 +35,10 @@ Right-click the eye for Show / Hide, "Collapse again after 10 seconds", the inst
 macOS has no API to hide another app's menu bar item, so this uses the geometry trick that Hidden Bar and Bartender rely on:
 
 ```
-… your chosen icons …  👁
+… your chosen icons …  │ 👁
 ```
+
+The thin line is drawn inside that same item, just left of the eye, so it always marks where the hidden section begins: dragging moves the pair together, and a stretched item cannot push a marker that lives inside it off the bar.
 
 Collapsing stretches the eye's own status item to twice the width of your widest display (bounded at macOS's 10,000pt status-item limit), which pushes every item to its left out of the visible bar. Expanding shrink-wraps it back. The length is recomputed when displays change, so plugging into a wider monitor doesn't leak hidden icons back into view.
 

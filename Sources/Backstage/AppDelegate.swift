@@ -7,12 +7,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var helpWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Two copies each own an eye item, and each one's stretched item pushes the
+        // other copy's eye off the bar, so the control can vanish no matter how
+        // careful the geometry is. Only one Backstage may run.
+        if Self.anotherInstanceIsRunning {
+            Diagnostics.log("second instance launched (pid \(ProcessInfo.processInfo.processIdentifier)) -> quitting")
+            NSApp.terminate(nil)
+            return
+        }
+
+        Diagnostics.log("launching Backstage \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") pid \(ProcessInfo.processInfo.processIdentifier)")
         statusBarController = StatusBarController()
 
         if !UserDefaults.standard.bool(forKey: "hasSeenIntro") {
             UserDefaults.standard.set(true, forKey: "hasSeenIntro")
             showHelp()
         }
+    }
+
+    private static var anotherInstanceIsRunning: Bool {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return false }
+        let current = ProcessInfo.processInfo.processIdentifier
+        return NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .contains { $0.processIdentifier != current }
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {

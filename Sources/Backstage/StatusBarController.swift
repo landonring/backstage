@@ -30,6 +30,8 @@ final class StatusBarController: NSObject, ObservableObject {
     let toggleItem: NSStatusItem
     private var autoHideTimer: Timer?
     private var artworkGeneration = 0
+    private var watchdogTimer: Timer?
+    private var offScreenTicks = 0
 
     @Published private(set) var isCollapsed: Bool = false
 
@@ -124,6 +126,64 @@ final class StatusBarController: NSObject, ObservableObject {
 
         toggleItem.button?.setAccessibilityLabel(description)
         toggleItem.button?.toolTip = "\(description) — ⌘-drag the eye to the right of the icons you want hidden"
+
+        // Standing guard: the eye is the only way back, so while the bar is hidden
+        // something has to keep proving that it is really on screen.
+        if isCollapsed {
+            startWatchdog()
+        } else {
+            stopWatchdog()
+        }
+    }
+
+    // MARK: - Watchdog
+
+    private func startWatchdog() {
+        guard watchdogTimer == nil else { return }
+        offScreenTicks = 0
+        watchdogTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.watchdogTick()
+        }
+    }
+
+    private func stopWatchdog() {
+        watchdogTimer?.invalidate()
+        watchdogTimer = nil
+        offScreenTicks = 0
+    }
+
+    /// Two ways the control can go missing, both repaired without the user having
+    /// to relaunch:
+    ///
+    /// 1. The button's width changes after the artwork was built (a reflow, a
+    ///    display change), the artwork no longer matches it and the glyph is
+    ///    clipped off the end — rebuild it.
+    /// 2. The eye's right edge stops being on screen — expand and give everything
+    ///    back, because a hidden bar with a hidden control is useless.
+    private func watchdogTick() {
+        guard isCollapsed, let button = toggleItem.button else {
+            offScreenTicks = 0
+            return
+        }
+
+        if let image = button.image, abs(image.size.width - button.bounds.width) > 1 {
+            artworkGeneration += 1
+            let generation = artworkGeneration
+            Diagnostics.log("watchdog: artwork \(Int(image.size.width))pt vs button \(Int(button.bounds.width))pt — rebuilding")
+            resyncCollapsedArtwork(generation: generation, symbolName: "eye.slash")
+        }
+
+        guard let frame = button.window?.frame,
+              let widest = NSScreen.screens.max(by: { $0.frame.width < $1.frame.width }) else { return }
+
+        let rightEdgeOnScreen = frame.maxX > widest.frame.minX + 1 && frame.maxX <= widest.frame.maxX + 2
+        offScreenTicks = rightEdgeOnScreen ? 0 : offScreenTicks + 1
+
+        if offScreenTicks >= 2 {
+            Diagnostics.log("watchdog: eye right edge \(Int(frame.maxX)) is off screen — expanding to recover")
+            offScreenTicks = 0
+            toggle()
+        }
     }
 
     /// Rebuilds the collapsed artwork from the width the button actually got, which

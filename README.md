@@ -1,17 +1,19 @@
-# Menu Bar Icon Hider
+# Backstage
 
-Hide the menu bar icons you don't need. One click on the eye brings them all back.
+**Your menu bar icons, waiting backstage.**
+
+Hide the icons you don't need behind a divider. Click the eye and the whole cast comes back on.
 
 macOS 13+. No dependencies, no helper app, no permissions to approve, no network access.
 
 ## Setup takes about 30 seconds
 
 ```bash
-git clone https://github.com/landonring/menu-bar-icon-hider.git
-cd menu-bar-icon-hider
+git clone https://github.com/landonring/backstage.git
+cd backstage
 ./build.sh
-cp -r "build/Menu Bar Icon Hider.app" /Applications/
-open "/Applications/Menu Bar Icon Hider.app"
+cp -r "build/Backstage.app" /Applications/
+open "/Applications/Backstage.app"
 ```
 
 That's the whole install: no signing, no installer, no account, no Accessibility prompt, and the compile itself takes roughly 10 seconds. You need Xcode or the Command Line Tools (`xcode-select --install`).
@@ -21,8 +23,8 @@ The first launch opens a short instructions window.
 ## Hiding the icons you choose
 
 1. Hold **⌘ and drag** each menu bar icon you want hidden to the **left of the thin divider line**.
-2. Click the **eye icon** — everything left of the divider slides off-screen.
-3. Click it again and all of it comes back.
+2. Click the **eye** — everything left of the divider goes backstage, off the visible bar.
+3. Click it again and the whole cast comes back on.
 
 Right-click the eye for Show / Hide, "Collapse again after 10 seconds", the instructions window, and Quit.
 
@@ -47,10 +49,10 @@ Collapsing stretches the divider to twice the width of your widest display (boun
 
 | Path | Purpose |
 |---|---|
-| `Sources/MenuBarIconHider/StatusBarController.swift` | The two menu bar items and the hide/show geometry |
-| `Sources/MenuBarIconHider/AppDelegate.swift` | App lifecycle and the instructions window |
-| `Sources/MenuBarIconHider/HelpView.swift` | The SwiftUI instructions/settings window |
-| `Sources/MenuBarIconHider/main.swift` | Accessory-mode entry point (no Dock icon) |
+| `Sources/Backstage/StatusBarController.swift` | The two menu bar items and the hide/show geometry |
+| `Sources/Backstage/AppDelegate.swift` | App lifecycle and the instructions window |
+| `Sources/Backstage/HelpView.swift` | The SwiftUI instructions/settings window |
+| `Sources/Backstage/main.swift` | Accessory-mode entry point (no Dock icon) |
 | `Resources/Info.plist` | Bundle metadata (`LSUIElement` = true) |
 | `build.sh` | Release build + `.app` assembly |
 

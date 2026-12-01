@@ -12,7 +12,7 @@ struct HelpView: View {
                     .font(.system(size: 28, weight: .regular))
                     .foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Menu Bar Icon Hider")
+                    Text("Backstage")
                         .font(.title2.bold())
                     Text("Clear the clutter, keep the icons you rely on.")
                         .font(.subheadline)

@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "MenuBarIconHider",
+    name: "Backstage",
     platforms: [.macOS(.v13)],
     targets: [
         .executableTarget(
-            name: "MenuBarIconHider",
-            path: "Sources/MenuBarIconHider"
+            name: "Backstage",
+            path: "Sources/Backstage"
         )
     ]
 )

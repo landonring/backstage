@@ -55,7 +55,7 @@ final class StatusBarController: NSObject, ObservableObject {
 
         // Remember where the divider was dragged, so the hidden section survives
         // relaunches. Deliberately not set on the eye item: it must stay rightmost.
-        separatorItem.autosaveName = "MenuBarIconHiderSeparator"
+        separatorItem.autosaveName = "BackstageSeparator"
 
         NotificationCenter.default.addObserver(
             self,
@@ -183,7 +183,7 @@ final class StatusBarController: NSObject, ObservableObject {
 
         menu.addItem(makeItem("How to Choose Icons…", action: #selector(menuShowHelp), key: ","))
         menu.addItem(.separator())
-        menu.addItem(makeItem("Quit Menu Bar Icon Hider", action: #selector(menuQuit), key: "q"))
+        menu.addItem(makeItem("Quit Backstage", action: #selector(menuQuit), key: "q"))
 
         // Show the menu under the icon, then detach it so left-click keeps toggling.
         toggleItem.menu = menu

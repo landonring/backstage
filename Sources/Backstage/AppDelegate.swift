@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = "Menu Bar Icon Hider"
+        window.title = "Backstage"
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.center()

@@ -24,34 +24,37 @@ The first launch opens a short instructions window.
 
 ## Hiding the icons you choose
 
-1. Hold **⌘ and drag** each menu bar icon you want hidden to the **left of the thin divider line**.
-2. Click the **eye** — everything left of the divider goes backstage, off the visible bar.
+1. Hold **⌘ and drag the eye** so it sits just to the right of the icons you want hidden. Everything to its left goes backstage.
+2. Click the **eye** — everything to its left leaves the visible bar.
 3. Click it again and the whole cast comes back on.
 
 Right-click the eye for Show / Hide, "Collapse again after 10 seconds", the instructions window, and Quit.
 
 ## How it works
 
-macOS has no API to hide another app's menu bar item, so this uses the geometry trick that Hidden Bar and Bartender rely on. Two status items sit in the bar:
+macOS has no API to hide another app's menu bar item, so this uses the geometry trick that Hidden Bar and Bartender rely on:
 
 ```
-… your chosen icons …  │ divider │  👁 eye
+… your chosen icons …  👁
 ```
 
-Collapsing stretches the divider to twice the width of your widest display (bounded at macOS's 10,000pt status-item limit), which pushes every item to its left out of the visible bar. Expanding shrink-wraps it back. The length is recomputed when displays change, so plugging into a wider monitor doesn't leak hidden icons back into view.
+Collapsing stretches the eye's own status item to twice the width of your widest display (bounded at macOS's 10,000pt status-item limit), which pushes every item to its left out of the visible bar. Expanding shrink-wraps it back. The length is recomputed when displays change, so plugging into a wider monitor doesn't leak hidden icons back into view.
+
+A status item grows leftward — its right edge never moves — and the eye's glyph is drawn against that edge (`StatusItemArtwork`). That is why the control can't hide itself: wherever you drag the eye, collapsing leaves it in exactly the same place.
 
 ## Good to know
 
-- Newly launched apps insert their icon in the far-left slot, which is inside the hidden section — new icons start hidden. ⌘-drag the divider itself to reposition where the hidden zone begins.
+- Newly launched apps insert their icon in the far-left slot, which is inside the hidden section — new icons start hidden. ⌘-drag the eye to reposition where the hidden zone begins.
 - Apple's own items (Control Center, clock) can't be moved or hidden by any app.
-- If an icon doesn't disappear when you collapse, the divider is sitting to its left; ⌘-drag the divider rightward past that icon.
+- If an icon doesn't disappear when you collapse, the eye is sitting to its left; ⌘-drag the eye rightward past that icon.
 - The app stores its state in `UserDefaults` and the divider's position via `autosaveName`, so it survives relaunches.
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
-| `Sources/Backstage/StatusBarController.swift` | The two menu bar items and the hide/show geometry |
+| `Sources/Backstage/StatusBarController.swift` | The status item and the hide/show geometry |
+| `Sources/Backstage/StatusItemArtwork.swift` | Pins the glyph to the item's right edge so the eye can't hide itself |
 | `Sources/Backstage/AppDelegate.swift` | App lifecycle and the instructions window |
 | `Sources/Backstage/HelpView.swift` | The SwiftUI instructions/settings window |
 | `Sources/Backstage/main.swift` | Accessory-mode entry point (no Dock icon) |

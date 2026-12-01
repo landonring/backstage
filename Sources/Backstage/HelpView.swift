@@ -23,13 +23,13 @@ struct HelpView: View {
             VStack(alignment: .leading, spacing: 10) {
                 StepRow(number: 1,
                         title: "Choose your icons",
-                        detail: "Hold ⌘ and drag any menu bar icon to the left of the thin divider line in the menu bar. Icons left of the line are the ones that get hidden.")
+                        detail: "Hold ⌘ and drag the eye so it sits just to the right of the icons you want hidden. Everything to the left of the eye hides — including icons you drag there later.")
                 StepRow(number: 2,
                         title: "Hide them",
                         detail: "Click the eye icon in the menu bar. Every icon you moved past the divider slides out of sight.")
                 StepRow(number: 3,
                         title: "Bring them back",
-                        detail: "Click the eye icon again and all of them reappear. Right-click the eye icon for options and Quit.")
+                        detail: "Click the eye again and all of them reappear. The eye itself never moves, so it is always clickable — right-click it for options and Quit.")
             }
 
             Divider()

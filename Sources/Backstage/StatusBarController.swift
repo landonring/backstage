@@ -1,15 +1,17 @@
 import Cocoa
 import Combine
 
-/// Two status items live in the menu bar:
+/// One status item: an eye.
 ///
-///   … user's icons … | divider | eye
+/// Clicking the eye stretches that same item across the status area, which shoves
+/// every item to its left off the bar. Clicking again brings them back.
 ///
-/// The eye item is created first (and never saved/restored), so it stays at the
-/// far right of the app's items. The divider is created second, landing to its
-/// left. When collapsed, the divider is stretched to a huge width, which shoves
-/// every status item to its left — the icons the user dragged there — off the
-/// screen. Expanding restores the thin divider and the icons come back.
+/// The eye's glyph is pinned to the item's right edge (`StatusItemArtwork`), and
+/// a status item grows *leftward* — its right edge never moves. So collapsing can
+/// never push the control off the screen, no matter where the user drags it. An
+/// earlier two-item design (a divider that stretched, plus a separate eye) could
+/// be broken by ⌘-dragging the eye to the left of the divider, which hid the only
+/// control with no way back.
 final class StatusBarController: NSObject, ObservableObject {
 
     private enum DefaultsKey {
@@ -20,10 +22,9 @@ final class StatusBarController: NSObject, ObservableObject {
 
     /// macOS rejects a status item longer than 10,000pt.
     private static let maxLength: CGFloat = 10_000
-    private static let visibleLength: CGFloat = 12
+    private static let expandedLength: CGFloat = NSStatusItem.squareLength
 
     private let toggleItem: NSStatusItem
-    private let separatorItem: NSStatusItem
     private var autoHideTimer: Timer?
 
     @Published private(set) var isCollapsed: Bool
@@ -46,16 +47,15 @@ final class StatusBarController: NSObject, ObservableObject {
     }
 
     override init() {
-        toggleItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        separatorItem = NSStatusBar.system.statusItem(withLength: Self.visibleLength)
+        toggleItem = NSStatusBar.system.statusItem(withLength: Self.expandedLength)
         autoHideEnabled = UserDefaults.standard.bool(forKey: DefaultsKey.autoHide)
         isCollapsed = UserDefaults.standard.object(forKey: DefaultsKey.isCollapsed) as? Bool ?? true
 
         super.init()
 
-        // Remember where the divider was dragged, so the hidden section survives
-        // relaunches. Deliberately not set on the eye item: it must stay rightmost.
-        separatorItem.autosaveName = "BackstageSeparator"
+        // Remember where the eye was dragged: the eye *is* the cut, so its saved
+        // position is what decides which icons hide.
+        toggleItem.autosaveName = "BackstageToggle"
 
         NotificationCenter.default.addObserver(
             self,
@@ -68,12 +68,7 @@ final class StatusBarController: NSObject, ObservableObject {
             button.target = self
             button.action = #selector(toggleButtonClicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        }
-
-        if let button = separatorItem.button {
-            button.image = Self.makeDividerImage()
-            button.imagePosition = .imageOnly
-            button.toolTip = "Hold ⌘ and drag the icons you want to hide to the left of this line"
+            button.imageScaling = .scaleNone
         }
 
         applyState()
@@ -103,29 +98,25 @@ final class StatusBarController: NSObject, ObservableObject {
     // MARK: - State
 
     private func applyState() {
-        if let button = toggleItem.button {
-            let symbolName = isCollapsed ? "eye.slash" : "eye"
-            let description = isCollapsed ? "Show hidden menu bar icons" : "Hide menu bar icons"
-            let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: description)
-            image?.isTemplate = true
-            button.image = image
-            button.toolTip = "\(description) — right-click for options"
-        }
+        let symbolName = isCollapsed ? "eye.slash" : "eye"
+        let description = isCollapsed ? "Show hidden menu bar icons" : "Hide menu bar icons"
 
         if isCollapsed {
-            // Stretch the divider so everything to its left leaves the screen.
-            separatorItem.length = Self.collapsedLength
-            separatorItem.button?.image = nil
+            let width = Self.collapsedLength
+            toggleItem.length = width
+            toggleItem.button?.image = StatusItemArtwork.collapsedImage(symbolName: symbolName, width: width)
         } else {
-            separatorItem.length = Self.visibleLength
-            separatorItem.button?.image = Self.makeDividerImage()
+            toggleItem.length = Self.expandedLength
+            toggleItem.button?.image = StatusItemArtwork.symbolImage(symbolName)
         }
 
+        toggleItem.button?.setAccessibilityLabel(description)
+        toggleItem.button?.toolTip = "\(description) — ⌘-drag the eye to move the cut, right-click for options"
         UserDefaults.standard.set(isCollapsed, forKey: DefaultsKey.isCollapsed)
     }
 
-    /// The menu bar repeats on every attached display, so the stretched divider has to
-    /// be wider than the widest screen for its icons to leave the visible bar.
+    /// The menu bar repeats on every attached display, so the stretched item has to
+    /// be wider than the widest screen for everything to leave the visible bar.
     private static var collapsedLength: CGFloat {
         let widest = NSScreen.screens.map(\.frame.width).max() ?? 1728
         return max(500, min(widest * 2, maxLength))
@@ -135,7 +126,12 @@ final class StatusBarController: NSObject, ObservableObject {
     /// would otherwise reveal icons that were hidden on the built-in screen.
     @objc private func screenParametersChanged() {
         if isCollapsed {
-            separatorItem.length = Self.collapsedLength
+            let width = Self.collapsedLength
+            toggleItem.length = width
+            toggleItem.button?.image = StatusItemArtwork.collapsedImage(
+                symbolName: "eye.slash",
+                width: width
+            )
         }
     }
 
@@ -211,17 +207,5 @@ final class StatusBarController: NSObject, ObservableObject {
 
     @objc private func menuQuit() {
         NSApp.terminate(nil)
-    }
-
-    // MARK: - Divider artwork
-
-    private static func makeDividerImage() -> NSImage {
-        let image = NSImage(size: NSSize(width: 1, height: 14), flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(rect: rect).fill()
-            return true
-        }
-        image.isTemplate = true
-        return image
     }
 }
